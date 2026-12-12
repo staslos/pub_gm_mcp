@@ -28,9 +28,8 @@ htmlcov/
 # Ruff
 .ruff_cache/
 
-# Data (runtime state is local to each deployment)
-data/sessions/*.json
-data/campaign_sessions/*.json
+# Personal library: imported and played content never goes into git
+data/
 
 # OS
 .DS_Store

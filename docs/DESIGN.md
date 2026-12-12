@@ -110,12 +110,15 @@ Three failures keep coming up when Claude runs a game:
    (published, built together in play, or generated) are placed in the world and add
    structure: sites, situations, scenes, hooks. When the player leaves an
    adventure's pages, the world is still there (§10).
-3. **Codify the skeleton, understand the rest, keep the source at hand.** The
-   importer extracts only the structure the tools need to keep the books
-   (places and how they connect, people and things, what a character sheet
-   tracks, random tables). Everything else becomes Claude-written understanding
-   (primers and notes) that points back to the source. When play needs more,
-   Claude reads the source passage, not its memory (§4.2).
+3. **Import structure; play from the book.** The importer extracts only the
+   structure the tools need to keep the books: key locations and how they
+   connect, key actors and what they want, goals and questlines, items worth
+   taking, random tables, what a character sheet tracks. Each key location and
+   actor carries an **anchor** into the source (page and heading). The prose
+   stays in the book: the GM runs each location from the author's own text,
+   served one passage at a time, the way a human GM reads a module (§10.9).
+   Primers and notes hold Claude's understanding; when structure and book
+   disagree, the book wins and the GM corrects the structure in play.
 4. **Fit the game, not one genre.** Nothing assumes HP, AC, d20, classes,
    dungeons or combat rounds. Those are what a ruleset *declares*. The server
    knows generic things: entities, places and links, resources with bounds,
@@ -268,9 +271,9 @@ Every world, adventure and ruleset is kept in three layers.
 
 | Layer | What | Written by | Used for |
 |---|---|---|---|
-| **Structure** | The minimum the tools need: ids, places and links, entities, declared resources, tables, stat blocks | Importer (Claude), checked by the server | Bookkeeping, validation, dice on tables |
+| **Structure** | The minimum the tools need: ids, key locations and links, key actors and their goals, questlines, items, declared resources, tables, stat blocks, and **anchors** into the source | Importer (Claude), checked by the server; corrected by the GM in play | Bookkeeping, validation, dice on tables, finding the right passage |
 | **Understanding** | Primers and notes in prose: how this system plays, what this world is like, how this adventure is meant to run, tone and style | Claude, at import and whenever it digs deeper | Briefing; GM judgment |
-| **Source** | The original files, page-indexed and searchable | The user's files, read by the server | Checking anything not captured; citations |
+| **Source** | The original files, page-indexed and searchable | The user's files, read by the server | **The content the GM runs from**: each location's passage, served on arrival; checking anything else |
 
 **Where each layer lives:**
 
@@ -300,12 +303,23 @@ own world notes usually arrive.
 
 1. **Survey**: outline (table of contents, chapters, keyed sections, maps,
    tables), page map, and what kind of book this is.
-2. **Skeleton and primer**: the structure the tools need, and a primer (for a
-   ruleset, the skill with its topic files).
-3. **Deeper on demand**: during play, when something comes up that the skeleton
-   or primer doesn't cover, Claude reads the source (`read_source`,
-   `search_source`, `view_source_page`) and, if it matters again, saves what it
-   learned (`save_note`, `enrich`) so it is there next time.
+2. **The frame**: for a world, the world level, regions, the starting area,
+   factions, key NPCs, questlines, encounter tables, the starting region's hexes,
+   and every site as a shallow place with its page refs; for a ruleset, the
+   skeleton (with the **complete** bestiary, since creatures in worlds take their
+   numbers from it) and the skill.
+3. **On demand**: each dungeon or region is imported in full when the party heads
+   there. Order for a dungeon: rooms with anchors (checked with
+   `preview_passage`), links from the map and text labelled from both sides,
+   actors and loot, its goal, then `check_site` and fixes. A site with no rooms is
+   flagged "not imported yet" to the GM on arrival.
+4. **Deeper in play**: when something comes up that the structure doesn't cover,
+   the GM reads the source; when the structure is wrong, it corrects it
+   (`correct_world`, `add_bestiary_entry`), and corrections can be promoted into
+   the world.
+
+The procedures live in the import guidelines Claude reads before importing
+(`get_import_guidelines`: common, world, ruleset, character).
 
 Each import ends with an **import report**: what was captured, what was left
 for later, what was uncertain, and questions for the player.
@@ -997,6 +1011,42 @@ reminders, advisory as always.
 In every mode, a fact proposed by the player is recorded only through
 `propose_fact`, so the record shows who decided what.
 
+### 10.9 Running a location from the book
+
+Imported locations are run from the source, not from a paraphrase:
+
+1. **Arrival**: the move (or `start_at`) reply carries, in GM-ONLY, the
+   location's passage cut from the book at its anchor (from its heading to the
+   next keyed heading), plus what the structure tracks: who is here now, what
+   is found, taken, killed or changed. `read_location` serves it again on
+   demand; key actors' anchors serve their passages the same way.
+2. **Play**: the GM reads the passage as a GM reads a module: boxed text,
+   what's here, what happens, secrets. It narrates what the characters
+   perceive, and reveals only what they earn.
+3. **Bookkeeping**: everything that changes goes through the tools as before
+   (search marks findables revealed, items taken, creatures split and damaged,
+   questline stages done). The structure's `details` are a short index of what
+   can be found, used to track what's revealed, not text to narrate.
+4. **Disagreements**: if the passage and the structure differ (a missing exit,
+   a backwards label, absent stats, a creature in the wrong room), the book
+   wins: fix the structure with `correct_world` citing the anchor, and carry on.
+
+**How a passage is cut** (plain text slicing, no AI): from the anchor's heading
+(matched ignoring case, spacing, line breaks and punctuation) to `end_heading`
+if given, else to the first of: the next numbered key in the same style (a
+capitalised key like "5. SHRINE" ends only at another capitalised key, so
+numbered lists inside a room don't cut it short), a line that is only a page
+number, or a page break where the next page doesn't continue the sentence. The
+passage may run onto the following page. If the heading isn't found, the whole
+page is served with a note so the GM can fix the anchor.
+
+**The GM guide.** How to run the game well (a neutral referee, earned
+information, telegraphed danger, rulings and disputes, keeping unidentified
+things unnamed, durable facts, dungeon/hex/settlement discipline) is a guide the
+server serves (`get_gm_guide`), adapted from sd_cmd's referee prompts and kept
+system-agnostic. The briefing points to it; Claude reads it once per
+conversation.
+
 ---
 
 ## 11. Control modes and companions
@@ -1120,9 +1170,14 @@ be skipped.
 
 ## 14. Guardrails against invention
 
-- **No full adventure or world during play.** Claude sees `area_gm_view`
-  (current place), `npc_gm_view` and the primers; skeletons and sources are read
-  on purpose, not dumped.
+- **One passage at a time, never the whole adventure.** On arrival the GM gets
+  the current location's passage from the book (by its anchor), plus
+  `area_gm_view` and `npc_gm_view`; other locations' text is read on purpose,
+  not dumped. This keeps the original guardrail: Claude never holds every secret
+  at once.
+- **The book over the structure.** When the passage and the structure disagree,
+  the book wins; the GM fixes the structure with `correct_world`, citing the
+  anchor, and carries on.
 - **Look it up before making it up.** When something isn't in the latest tool
   result, Claude checks `lookup(name)` (world, adventures, emergent canon) and
   the source (`search_source`) before saying anything about it.
@@ -1185,6 +1240,28 @@ Tool names are indicative; the point is the grouping and granularity.
 | Dice | `roll`*, `resolve_check`*, `roll_table`*, `oracle`*, `record_player_roll`*, `reroll`* [roll_id], `roll_history`* |
 | Time | `advance_time`*, `add_timer`*, `tick_clock`* |
 | Rulings | `add_ruling`*, `gm_override`* |
+
+### 16.1 Built so far
+
+The server currently registers 85 tools:
+
+| Group | Tools |
+|---|---|
+| Orientation and guidance | `open_table`, `get_gm_guide`, `close_chapter` |
+| Sources | `register_source`, `add_source_text`, `list_sources`, `source_outline`, `read_source`, `search_source`, `view_source_page`, `preview_passage` |
+| Import | `get_import_guidelines`, `save_world_skeleton`, `upsert_world_items`, `save_primer`, `save_ruleset_skeleton`, `save_skill_primer`, `save_skill_topic`, `build_skill`, `skill_status`, `check_site`, `import_report` |
+| Notes | `save_note`, `read_note` |
+| Campaign | `create_campaign`, `set_campaign_setting`, `history`, `refusal_log`, `retcon`, `log_exchange` |
+| Exploring | `start_at`, `look`, `read_location`, `move`, `search`, `reveal_hidden`, `set_link_state`, `take_item`, `drop_item` |
+| GM views | `area_gm_view`, `npc_gm_view`, `questline_gm_view`, `lookup` |
+| People and creatures | `observe_npc`, `introduce_npc`, `ask`, `reveal_knowledge`, `set_entity`, `update_entity`, `split_group`, `npc_remembers` |
+| Creating and correcting | `create_place`, `create_link`, `create_entity`, `create_questline`, `advance_questline`, `create_thread`, `update_thread`, `record_canon`, `propose_fact`, `summarize_place`, `correct_world`, `promote_corrections` |
+| Dice | `roll`, `resolve_check`, `contest`, `oracle`, `list_tables`, `roll_table`, `record_player_roll`, `reroll`, `roll_history` |
+| Characters | `begin_character`, `set_character_field`, `finalize_character`, `import_character`, `get_character`, `update_character`, `party_status`, `resolve_alert` |
+| Time | `advance_time`, `add_timer`, `remove_timer` |
+| Rules | `add_ruling`, `add_bestiary_entry` |
+
+Not built yet from the plan above: adventure placement and scenes (`place_adventure`, `build_adventure`, `scene_status`…), procedures and turn order, maps as images and routes (`view_map`, `route`, `travel`, `player_map`), companions and avatar mode, `generate_on_contact`, `promote_to_world`.
 
 ---
 

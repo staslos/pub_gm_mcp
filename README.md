@@ -1,248 +1,99 @@
 # pub-gm-mcp
 
-An MCP server that turns Claude Desktop into an OSR-style system-agnostic Game Master for solo TTRPG play.
+An MCP server that keeps the books while Claude runs a solo tabletop RPG for you.
 
-You provide the adventure text. Claude parses it, persists the structured data, and runs narration during play — following Old School Renaissance principles: information is earned, danger is real, and the GM never volunteers what the players haven't looked for.
+Claude is the Game Master: it narrates, makes rulings and plays the world. The server is the
+record: the world and what has changed in it, the campaign's history, characters, every die
+roll, and what is due next. It refuses anything that would make the record wrong, so the game
+doesn't drift into forgotten facts, invented rooms or made-up numbers.
 
----
+The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
-## How it works
+## Your content stays yours
 
-```
-Published adventure (PDF/text)
-        ↓
-   Claude Desktop          ← reads parsing guidelines + schema from MCP resources
-        ↓
-   MCP write tools         ← save_adventure, upsert_area
-        ↓
-   JSON on disk            ← data/adventures/<id>.json
-        ↓
-   MCP narration tools     ← enter_area, inspect_area, look_at_npc, ...
-        ↓
-   Claude narrates play
-```
-
-**Claude is the parser and narrator. The MCP server is storage and rules.**
-
----
-
-## Architecture
-
-```
-src/pub_gm_mcp/
-├── server.py               # MCP server — tools and resources
-├── models/
-│   ├── adventure.py        # Adventure, Area, NPC, Item, Connection
-│   ├── session.py          # Session, SessionState, AreaState
-│   ├── campaign.py         # Campaign, TravelNode, CampaignConnection
-│   └── campaign_session.py # CampaignSession, CampaignSessionState
-├── parser/
-│   └── adventure_parser.py # Adventure file I/O (load/save JSON)
-├── narrator/
-│   └── adventure_narrator.py # OSR narration engine
-├── campaign/
-│   ├── campaign_store.py   # Campaign + campaign session file I/O
-│   └── campaign_narrator.py # Campaign-level travel narration
-└── resources/
-    └── parsing_guidelines.md # OSR parsing rules served as MCP resource
-```
-
-### Data hierarchy
-
-```
-Campaign
-├── adventure_ids           → references to stored Adventures
-├── travel_nodes            → wilderness, roads, landmarks between sites
-└── connections             → edges between any two nodes
-
-Adventure  (single explorable site)
-└── areas
-    ├── at_a_glance         → immediate sensory impression (OSR entry)
-    ├── details             → revealed one at a time through player action
-    ├── npcs                → first_impression + telltale (name gated until introduced)
-    ├── items               → hidden items require declared action to find
-    └── connections         → doors, passages, exits
-```
-
-### Session hierarchy
-
-```
-CampaignSession             → position on campaign map, active adventure session
-└── Session                 → position inside a single adventure site
-    └── AreaState           → what the party has revealed per area
-```
-
----
+The engine ships **no game content**. You import your own files (a rulebook, a setting or
+your notes, adventures, character sheets) into a personal library on your computer,
+`~/.pub-gm-mcp/` by default (or `PUB_GM_DATA_DIR`). Imported content is for your own play
+only: it is never committed to this repository and must not be shared.
 
 ## Setup
 
-**Requirements:** Python 3.11+
+Python 3.11+.
 
 ```bash
 git clone <repo>
 cd pub-gm-mcp
-/opt/homebrew/bin/python3.11 -m venv .venv
+python3.11 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
 ### Connect to Claude Desktop
 
-Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
+Add to `~/Library/Application Support/Claude/claude_desktop_config.json`, then restart Claude
+Desktop:
 
 ```json
 {
   "mcpServers": {
     "pub-gm-mcp": {
       "command": "/path/to/pub-gm-mcp/.venv/bin/python",
-      "args": ["-m", "pub_gm_mcp.server"],
-      "env": {
-        "PUB_GM_DATA_DIR": "/path/to/pub-gm-mcp/data"
-      }
+      "args": ["-m", "pub_gm_mcp.server"]
     }
   }
 }
 ```
 
-Restart Claude Desktop. Check `~/Library/Logs/Claude/mcp-server-pub-gm-mcp.log` if it doesn't connect.
+Add `"env": {"PUB_GM_DATA_DIR": "/somewhere/else"}` to keep the library elsewhere.
 
----
+## Playing
 
-## Parsing a new adventure
+Each step is its own conversation in Claude Desktop, so big books never crowd out play.
 
-In a new Claude Desktop conversation, attach your adventure file (PDF or text) and say:
+1. **Import a ruleset** (once per game system): "Import my rulebook at /path/to/rules.pdf
+   into pub-gm-mcp." Claude reads it page by page from disk, saves what the tools need
+   (including every monster's stat block), writes a rules primer and topic files, and builds a
+   **skill** zip. Upload it in Claude Desktop (Settings → Capabilities → Skills, with code
+   execution on); it is for your account only. Without it the game still works.
+2. **Import a world** (once per setting or adventure): a setting book, your own notes, or a
+   single adventure, which becomes a small "pocket world" around it: "Import
+   /path/to/adventure.pdf as a world." This first pass brings in the frame: regions, the
+   starting area, factions, key people and goals, encounter tables, and every dungeon as a
+   place on the map with its page numbers.
+3. **Prepare dungeons as you go:** before the party explores a dungeon, ask Claude in a
+   separate conversation to "import Doom Hold from the adventure". It maps the rooms to the
+   book's pages and the map's connections, then checks its work (`check_site`). If the party
+   reaches a dungeon that isn't prepared yet, the GM says so.
+4. **Play:** "Start a campaign in that world with that ruleset." Claude calls `open_table`,
+   reads its GM guide, makes characters with you (dice rolled by the server), and runs each
+   room from the book's own text. Where the imported data turns out wrong, the GM fixes it as
+   it goes.
+5. **Chapters:** when you want to stop, say so: the GM closes the chapter with a recap. Next
+   time, start a new conversation and say "continue".
 
-> *"Before parsing, read the resources at `pub-gm://guidelines/parsing` and `pub-gm://schema/adventure` from the pub-gm-mcp server, then parse this adventure and persist it using the MCP tools."*
+After updating this repository, quit Claude Desktop completely (⌘Q) and reopen it: it only
+starts the server when it launches.
 
-That one prompt does everything: fetches the OSR rules and schema, reads the file, builds the structured JSON, and persists it.
+## From the shell
 
-Claude will:
-1. Read the OSR parsing guidelines and adventure schema from the MCP server
-2. Parse the adventure text applying OSR information discipline
-3. Call `save_adventure` + `upsert_area` to persist it area by area
-4. Call `get_adventure` to verify the result
+Every tool can be called without Claude Desktop, for importing, testing or inspecting:
 
-**File format tips:**
-- PDF works well for most published adventures
-- For large adventures, Claude will parse area by area using `upsert_area` rather than one big `save_adventure` call — that's expected and fine
-
-For a multi-site campaign, also read `pub-gm://schema/campaign` and follow up with `save_campaign`.
-
----
-
-## Running an adventure
-
-### One-time setup
-
-Add the following to **Settings → General → Instructions for Claude** in Claude Desktop:
-
-> When the user asks to run, play, start, or continue an adventure, always use the pub-gm-mcp MCP server tools. Call `get_running_guidelines` first, then proceed with `create_session` and `enter_area`. Never narrate adventure content from memory — always call the appropriate pub-gm-mcp tool and narrate what it returns.
-
-This tells Claude to use pub-gm-mcp by default in every conversation.
-
-### Starting a session
-
-In a new Claude Desktop conversation, just say:
-
-> *"Start a session for the `my_adventure` adventure and narrate it."*
-
-Claude will call `get_running_guidelines`, then `create_session` and `enter_area` on its own.
-
-> **Note:** Each new Claude Desktop conversation starts fresh. Claude won't remember a previous session ID — it will create a new one, which is correct behaviour.
-
-### Option A — Single adventure *(recommended for first playthrough)*
-
-```
-create_session  adventure_id="my_adventure"  party=[...]
-enter_area      session_id="..."  area_id="starting_area"
+```bash
+.venv/bin/python -m pub_gm_mcp.cli --list
+.venv/bin/python -m pub_gm_mcp.cli open_table
+.venv/bin/python -m pub_gm_mcp.cli history '{"campaign_id": "...", "briefing_id": "..."}'
 ```
 
-### Option B — Full campaign *(travel between multiple sites)*
+## Development
 
-```
-create_campaign_session  campaign_id="my_campaign"  party=[...]
-campaign_travel_to       session_id="..."  node_id="first_site"
-create_session           adventure_id="first_site"
-campaign_enter_site      campaign_session_id="..."  adventure_session_id="..."
-enter_area               session_id="..."  area_id="starting_area"
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
 ```
 
-When leaving a site: `campaign_leave_site` → `campaign_travel_to` → repeat.
+Tool logic is in `src/pub_gm_mcp/app.py` and the `tools_*.py` mixins (testable without MCP);
+`server.py` registers them as MCP tools.
 
----
+## License
 
-## OSR narration principles
-
-- **`enter_area`** — at-a-glance only: dominant sense, visible NPCs, threat telltale. Nothing hidden.
-- **`inspect_area`** — reveals one detail per call. Players must declare they're looking.
-- **`look_at_npc`** — first impression + telltale hint. Never reveals the NPC's name.
-- **`introduce_npc`** — call when an NPC gives their name in play. Only then is it available.
-- **`list_exits`** — visible exits only. Hidden doors stay hidden until found.
-
-The GM never volunteers information. Every detail is earned.
-
----
-
-## MCP tools reference
-
-| Tool | Purpose |
-|------|---------|
-| `save_adventure` | Persist a complete adventure (overwrites) |
-| `upsert_area` | Add or replace a single area |
-| `get_adventure` | Retrieve full adventure JSON |
-| `delete_adventure` | Remove an adventure |
-| `list_adventures` | List all stored adventure IDs |
-| `save_campaign` | Persist a complete campaign |
-| `upsert_travel_node` | Add or replace a travel node |
-| `get_campaign` | Retrieve full campaign JSON |
-| `delete_campaign` | Remove a campaign |
-| `list_campaigns` | List all stored campaign IDs |
-| `create_session` | Start an adventure session |
-| `get_session_state` | Current location, inventory, notes |
-| `enter_area` | Move party, get at-a-glance narration |
-| `inspect_area` | Reveal next detail in current area |
-| `look_at_npc` | Get NPC impression + telltale |
-| `introduce_npc` | Record NPC name revealed in play |
-| `get_npc_name` | Check if party knows an NPC's name |
-| `list_exits` | Visible exits from current area |
-| `add_gm_note` | Append note to session log |
-| `create_campaign_session` | Start a campaign session |
-| `get_campaign_session_state` | Campaign position and status |
-| `campaign_travel_to` | Move to a campaign node |
-| `campaign_inspect_node` | Reveal detail at travel node |
-| `campaign_list_exits` | Visible routes from current node |
-| `campaign_enter_site` | Link campaign session to adventure session |
-| `campaign_leave_site` | Return to campaign map |
-| `campaign_add_gm_note` | Append note to campaign session |
-
-## MCP resources
-
-| URI | Content |
-|-----|---------|
-| `pub-gm://guidelines/running` | OSR running rules — read before starting any session |
-| `pub-gm://guidelines/parsing` | OSR parsing rules — read before parsing any adventure |
-| `pub-gm://schema/adventure` | Adventure JSON schema |
-| `pub-gm://schema/campaign` | Campaign JSON schema |
-
----
-
-## Data storage
-
-```
-data/
-├── adventures/         # <adventure_id>.json
-├── sessions/           # <session_id>.json  (gitignored)
-├── campaigns/          # <campaign_id>.json
-└── campaign_sessions/  # <session_id>.json  (gitignored)
-```
-
-Adventures and campaigns are version-controlled. Session state is local only.
-
----
-
-## Copyright and contributed adventures
-
-Parsing an adventure for personal use is generally considered fair use. **Do not commit parsed content from published, copyrighted adventures to this repository** — that includes area descriptions, NPC text, items, or any other content derived from a book or PDF you did not write.
-
-Only commit adventures you authored yourself or content released under a license that explicitly permits redistribution (e.g. Creative Commons, OGL, or similar).
-
-The `data/adventures/example_tavern.json` included here is original content written for this project.
+See [LICENSE](LICENSE). Game content you import is governed by its own licence and is not part
+of this project.
