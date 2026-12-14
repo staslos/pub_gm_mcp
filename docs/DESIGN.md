@@ -1,6 +1,7 @@
 # pub-gm-mcp — GM Engine Design
 
-Status: **proposal**, not implemented. Written 2026-12-11.
+Status: written 2026-12-11; the first playable milestone is built and playtested (§16.1 lists
+the built tools; the rest of §19 is still to come).
 
 **Decided:**
 
