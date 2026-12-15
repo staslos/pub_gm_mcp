@@ -639,6 +639,71 @@ def build_server(data_dir: str | Path | None = None) -> tuple[FastMCP, GameMaste
         applied."""
         return gm.resolve_alert(campaign_id, briefing_id, alert_id, outcome)
 
+    # -- avatar mode and companions ------------------------------------------
+    @mcp.tool()
+    def set_avatar(campaign_id: str, briefing_id: str, character_id: str) -> str:
+        """Choose the one character the player plays (control_mode avatar or avatar_loose).
+        Also used when the avatar dies: the player picks a surviving companion."""
+        return gm.set_avatar(campaign_id, briefing_id, character_id)
+
+    @mcp.tool()
+    def set_companion(campaign_id: str, briefing_id: str, character_id: str,
+                      profile: dict[str, str] | None = None, loyalty: str | None = None,
+                      loyalty_rule: str | None = None, mood: str | None = None,
+                      goal: str | None = None, goal_hidden: bool | None = None,
+                      knows: list[str] | str | None = None, reason: str | None = None) -> str:
+        """Create or update a companion's (or hireling's) record: what the GM plays them
+        from. profile keys (any you need): personality, drives, fears, values,
+        lines_wont_cross, tie_to_avatar, tie_to_companion, roots; values merge into what's
+        there. loyalty in the ruleset's own terms ("morale 7", "loyal"), with loyalty_rule
+        as a ref; leave it out if the ruleset has none. goal only with companion_depth full
+        (hidden by default, surfaced through telltales). knows: what they saw or were told,
+        added to the list. The character must already exist (begin_character or
+        import_character)."""
+        return gm.set_companion(campaign_id, briefing_id, character_id, profile, loyalty,
+                                loyalty_rule, mood, goal, goal_hidden, knows, reason)
+
+    @mcp.tool()
+    def companion_view(campaign_id: str, briefing_id: str, character_id: str) -> str:
+        """GM-only: a companion's full record — profile, loyalty and its rule, mood, goal,
+        what they know, and every ask, decision, intent and loyalty change."""
+        return gm.companion_view(campaign_id, briefing_id, character_id)
+
+    @mcp.tool()
+    def request(campaign_id: str, briefing_id: str, companion_id: str, what: str,
+                risk: str = "") -> str:
+        """The avatar asks a companion to do something. Records the ask and returns what
+        the GM needs to answer it: profile, loyalty, the ruleset's loyalty rule and the
+        recent record. The GM decides (rolling any check the rules call for) and records
+        the answer with companion_decides."""
+        return gm.request(campaign_id, briefing_id, companion_id, what, risk)
+
+    @mcp.tool()
+    def companion_decides(campaign_id: str, briefing_id: str, companion_id: str,
+                          decision: str, reason: str, roll_id: str | None = None) -> str:
+        """Record what a companion decided (an answer to a request, or something they chose
+        on their own) and why, citing the roll if one was made."""
+        return gm.companion_decides(campaign_id, briefing_id, companion_id, decision, reason,
+                                    roll_id)
+
+    @mcp.tool()
+    def companion_intent(campaign_id: str, briefing_id: str, companion_id: str,
+                         situation: str, likelihood: str = "even") -> str:
+        """Fate dice for whether a companion does something on their own. Rate likelihood
+        from their profile: likely (2d6 keep high), unlikely (2d6 keep low), even (1d6);
+        4+ is yes. Rolled in secret and recorded."""
+        return gm.companion_intent(campaign_id, briefing_id, companion_id, situation,
+                                   likelihood)
+
+    @mcp.tool()
+    def adjust_loyalty(campaign_id: str, briefing_id: str, companion_id: str, loyalty: str,
+                       reason: str, roll_id: str | None = None) -> str:
+        """Record a companion's new loyalty, in the ruleset's terms, and why (a share paid,
+        a life saved, a warning ignored, a friend abandoned). The GM decides the change from
+        the rules; cite the roll if one was made."""
+        return gm.adjust_loyalty(campaign_id, briefing_id, companion_id, loyalty, reason,
+                                 roll_id)
+
     @mcp.tool()
     def add_bestiary_entry(campaign_id: str, briefing_id: str, name: str,
                            stats: dict[str, Any], origin: str, reason: str,
@@ -652,6 +717,12 @@ def build_server(data_dir: str | Path | None = None) -> tuple[FastMCP, GameMaste
         checked_pages after reading them). stats must include hp."""
         return gm.add_bestiary_entry(campaign_id, briefing_id, name, stats, origin, reason, ref,
                                      checked_pages, not_the_same_as)
+
+    @mcp.tool()
+    def get_rulings(campaign_id: str, briefing_id: str, topic: str | None = None) -> str:
+        """Full text of the house rulings (this ruleset) and campaign rulings. topic filters by
+        keyword ("light", "hirelings"). Read the one that applies before ruling again."""
+        return gm.get_rulings(campaign_id, briefing_id, topic)
 
     @mcp.tool()
     def add_ruling(campaign_id: str, briefing_id: str, ruling: str, ref: str | None = None,

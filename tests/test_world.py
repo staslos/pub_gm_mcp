@@ -586,3 +586,26 @@ def test_promote_only_selected_corrections(table):
     assert next(lk for lk in world.links if lk.id == "dam_road").label_b == "the dam road, south"
     assert next(e for e in world.entities if e.id == "lantern").first_impression == ""
     assert gm.promote_corrections(cid, bid, only=["ev_000001"]).startswith("REFUSED")
+
+
+def test_briefing_keeps_the_party_when_rulings_pile_up(table):
+    gm, cid, bid = table
+    gm.start_at(cid, bid, "millbrook")
+    gm.import_character(cid, bid, "Bram", {"health_max": 8, "health": 8})
+    for i in range(40):
+        gm.add_ruling(cid, bid, f"Odd case {i}: " + "a long ruling text " * 12,
+                      scope="campaign")
+    gm.add_ruling(cid, bid, "Swimming in armour: disadvantage, and drop it or sink.",
+                  scope="campaign")
+    out = gm.open_table(cid)
+    stand = out.split("## Where things stand")[1].split("\n## ")[0]
+    assert "Here: settlement Millbrook (millbrook)" in stand
+    assert "Party: Bram" in stand and "more not shown" not in stand
+    assert "Campaign rulings (41): Odd case 11; " in out and "; and 11 older" in out
+    assert "Swimming in armour" in out and "get_rulings(topic)" in out
+    assert "a long ruling text a long" not in out.split("## Ruleset and rulings")[1].split(
+        "\n## ")[0]
+    bid = _open(gm, cid)
+    hit = gm.get_rulings(cid, bid, "armour")
+    assert "Swimming in armour: disadvantage" in hit and "Odd case" not in hit
+    assert "No rulings about portcullis" in gm.get_rulings(cid, bid, "portcullis")

@@ -129,6 +129,10 @@ Each step is its own conversation, so big books never crowd out play. Imports ta
    runs the game, room by room from the book. Where the imported data turns out wrong, it
    checks the book and fixes it as it goes.
 
+   To play just one character while the GM runs the rest of the party as people with their
+   own wants and loyalty, say so: "avatar mode, I play Brakka". Ask companions for help;
+   they may agree, bargain or refuse.
+
 5. **Stop and continue:** say "let's stop here": the GM closes the chapter with a recap. Next
    time, start a new conversation and say **"continue my campaign"**.
 

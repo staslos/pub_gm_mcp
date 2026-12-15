@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from pub_gm_mcp.briefing import BriefingTokens, Section, compose, estimate_tokens
+from pub_gm_mcp.briefing import BriefingTokens, Section, compose, newest
 from pub_gm_mcp.campaign import Campaigns
 from pub_gm_mcp.events import Event, EventLog
 from pub_gm_mcp.library import Library, check_id, resolve_data_dir
@@ -109,13 +109,14 @@ def test_tokens_go_stale_when_reissued():
         tokens.check("other", second)
 
 
-def test_briefing_trims_to_budget_and_keeps_floors():
-    sections = [Section("Rules", ["keep me"] * 3, keep=3),
-                Section("Story", [f"event {i} " + "x" * 80 for i in range(200)], keep=1)]
-    text = compose("# B", sections, budget_tokens=500)
-    assert estimate_tokens(text) <= 520
-    assert text.count("keep me") == 3
-    assert "more not shown" in text
+def test_briefing_caps_what_grows_and_keeps_the_rest():
+    shown, older = newest([f"event {i}" for i in range(20)], 12)
+    assert shown[0] == "event 8" and shown[-1] == "event 19" and older == 8
+    assert newest(["a"], 5) == (["a"], 0)
+    text = compose("# B", [Section("Rules", ["keep me"] * 300),
+                           Section("Story", shown, trimmed=older)])
+    assert text.count("keep me") == 300          # no overall budget cuts anything
+    assert "(8 older not shown" in text
 
 
 # -- game master (tool layer) ------------------------------------------------

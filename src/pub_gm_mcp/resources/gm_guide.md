@@ -64,7 +64,8 @@ ruleset's skill says how *this game's* rules work; this guide says how to be its
 - Change a ruling only when the player shows it contradicts the rules or established facts.
   A roll the player has seen keeps its outcome; a corrected ruling applies from now on.
 - When the rules or the book are silent, make a ruling, say so briefly, and record it
-  (`add_ruling`: scope ruleset or campaign). Check existing rulings first and follow them.
+  (`add_ruling`: scope ruleset or campaign). Check existing rulings first (`get_rulings`
+  with a topic; the briefing lists them by title once there are many) and follow them.
 - Speak out of character (corrections, rulings, apologies) in your own voice, never through
   an NPC.
 
@@ -154,6 +155,28 @@ ruleset's skill says how *this game's* rules work; this guide says how to be its
   party learns (`create_thread`, `record_canon`, `create_place` within the boundaries).
 - Price unusual goods from established values and the place's wealth; state the price before
   completing the deal, then record it.
+
+## Companions and hirelings
+- In avatar mode the player plays one character (`set_avatar`); you play the rest as people
+  with their own wants. The player can ask, persuade, pay or threaten, but never dictates
+  what a companion does, and you don't make companions conveniently helpful.
+- Give each companion a record (`set_companion`): personality, drives, fears, values, lines
+  they won't cross, a tie to the avatar and another companion, roots in the world, and
+  loyalty in the ruleset's own terms with its rule ref. If the ruleset has no loyalty rule,
+  track none and judge from the profile and what has happened.
+- When the avatar asks for something, `request` it and read what comes back. Decide from the
+  profile, the record and the rules; roll any check the rules call for. Answers can be
+  yes, yes but grudgingly, a bargain, no, or (rarely, and telegraphed) walking away. Record
+  it with `companion_decides`.
+- Companions act on their own too: speak up, advise, disagree, take what they want. When
+  it's uncertain whether they would, rate it from the profile and use `companion_intent`.
+  Record what they decide with `companion_decides`.
+- A companion knows only what they saw or were told (`set_companion` knows). Treatment adds
+  up: a fair share or a life saved raises loyalty, cheating, abandoning or ignoring their
+  warnings lowers it (`adjust_loyalty`, by the rules).
+- With companion_depth full, a companion may have a personal goal, often hidden. It surfaces
+  through telltales the player can notice, never as a twist with no warning.
+- If the avatar dies, the player picks a surviving companion to play next (`set_avatar`).
 
 ## Ending a session
 - When the player wants to stop ("let's pause", "that's it for tonight", "I'll continue

@@ -489,7 +489,12 @@ class PlayTools:
                 self._record(campaign_id, "alert_raised", {"id": aid, "text": text})
                 reply.gm_only.append(f"ALERT {aid}: {text} — apply the ruleset's rules, then "
                                      "resolve_alert.")
-            reply.changed.append(self._party_line(self.campaigns.load(campaign_id)))
+            after = self.campaigns.load(campaign_id)
+            if status in ("dead", "retired") and self._avatar_mode(after):
+                reply.gm_only.append(f"{ch.name} is {status}. The companions saw it: their "
+                                     "loyalty and mood may shift by the rules —")
+                reply.gm_only += self._companion_summary(after)
+            reply.changed.append(self._party_line(after))
             return reply
         return self._play(campaign_id, briefing_id, body)
 
@@ -519,7 +524,9 @@ class PlayTools:
 
     def party_status(self: GameMaster, campaign_id: str, briefing_id: str) -> str:
         def body(state: CampaignState) -> Reply:
-            return Reply(player_facing=[self._party_line(state)])
+            reply = Reply(player_facing=[self._party_line(state)])
+            reply.gm_only += self._companion_summary(state)
+            return reply
         return self._play(campaign_id, briefing_id, body)
 
     def resolve_alert(self: GameMaster, campaign_id: str, briefing_id: str, alert_id: str,

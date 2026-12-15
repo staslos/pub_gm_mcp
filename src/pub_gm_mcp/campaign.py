@@ -30,7 +30,7 @@ class CampaignSettings(BaseModel):
 
 SETTING_KEYS = tuple(CampaignSettings.model_fields)
 # Bump whenever reducers change, so cached snapshots are rebuilt from the event log.
-STATE_VERSION = 6
+STATE_VERSION = 7
 
 
 class PlaceState(BaseModel):
@@ -132,6 +132,27 @@ class Correction(BaseModel):
     promoted: bool = False
 
 
+class CompanionEntry(BaseModel):
+    event_id: str
+    kind: str                      # asked, decided, intent, loyalty
+    text: str
+    roll_id: str | None = None
+
+
+class Companion(BaseModel):
+    """What the GM needs to play a companion or hireling. The GM makes every call; this is
+    the record it makes them from."""
+    character_id: str
+    profile: dict[str, str] = Field(default_factory=dict)  # personality, drives, fears, ...
+    loyalty: str | None = None       # in the ruleset's own terms, e.g. "morale 7", "loyal"
+    loyalty_rule: str | None = None  # ref to the ruleset's loyalty or morale rule
+    mood: str | None = None
+    goal: str | None = None          # companion_depth full only
+    goal_hidden: bool = True
+    knows: list[str] = Field(default_factory=list)   # what they saw or were told
+    history: list[CompanionEntry] = Field(default_factory=list)
+
+
 class Creation(BaseModel):
     event_id: str
     author: str
@@ -166,6 +187,9 @@ class CampaignState(BaseModel):
     rolls: dict[str, Roll] = Field(default_factory=dict)
     characters: dict[str, Character] = Field(default_factory=dict)
     alerts: dict[str, Alert] = Field(default_factory=dict)
+    # avatar mode
+    avatar_id: str | None = None
+    companions: dict[str, Companion] = Field(default_factory=dict)
     clock: dict[str, int] = Field(default_factory=dict)      # elapsed per time unit
     timers: dict[str, Timer] = Field(default_factory=dict)
     # memory
@@ -180,6 +204,9 @@ class CampaignState(BaseModel):
 
     def entity(self, eid: str) -> EntityState:
         return self.entities.setdefault(eid, EntityState())
+
+    def companion(self, cid: str) -> Companion:
+        return self.companions.setdefault(cid, Companion(character_id=cid))
 
 
 Reducer = Callable[[CampaignState | None, Event], CampaignState]
@@ -222,7 +249,7 @@ NOT_ACTIVITY = {"campaign_created", "setting_changed", "party_placed", "party_mo
                 "timer_added", "timer_removed", "canon_recorded", "fact_proposed",
                 "alert_raised", "alert_resolved", "thread_created", "thread_updated",
                 "questline_created", "questline_advanced", "npc_memory", "intent",
-                "world_corrected", "corrections_promoted"}
+                "world_corrected", "corrections_promoted", "avatar_set", "companion_set"}
 
 
 def _simple(event_type: str, apply: Callable[[CampaignState, dict[str, Any], Event], None]):
@@ -417,7 +444,35 @@ def _alert_resolved(st: CampaignState, d: dict, e: Event) -> None:
     alert.outcome = d["outcome"]
 
 
+def _avatar_set(st: CampaignState, d: dict, e: Event) -> None:
+    st.avatar_id = d["character"]
+
+
+def _companion_set(st: CampaignState, d: dict, e: Event) -> None:
+    c = st.companion(d["character"])
+    c.profile.update(d.get("profile") or {})
+    for key in ("loyalty", "loyalty_rule", "mood", "goal", "goal_hidden"):
+        if d.get(key) is not None:
+            setattr(c, key, d[key])
+    c.knows.extend(d.get("knows") or [])
+
+
+def _companion_entry(kind: str):
+    def apply(st: CampaignState, d: dict, e: Event) -> None:
+        c = st.companion(d["character"])
+        if kind == "loyalty":
+            c.loyalty = d["loyalty"]
+        c.history.append(CompanionEntry(event_id=e.id, kind=kind, text=d["text"],
+                                        roll_id=e.roll_id))
+    return apply
+
+
 for _type, _apply in {
+    "avatar_set": _avatar_set, "companion_set": _companion_set,
+    "companion_asked": _companion_entry("asked"),
+    "companion_decided": _companion_entry("decided"),
+    "companion_intent": _companion_entry("intent"),
+    "loyalty_changed": _companion_entry("loyalty"),
     "rolled": _rolled, "character_begun": _character_put, "character_imported": _character_put,
     "character_field_set": _character_field, "character_finalized": _character_finalized,
     "character_updated": _character_updated, "alert_raised": _alert_raised,

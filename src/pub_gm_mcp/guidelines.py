@@ -3,7 +3,7 @@
 Versioned with the tools, so the guidance never drifts from what the tools do.
 """
 
-GUIDELINES_VERSION = "2026-12-11.6"
+GUIDELINES_VERSION = "2026-12-15.2"
 
 SERVER_INSTRUCTIONS = """\
 pub-gm-mcp keeps the books for a solo tabletop RPG while you (Claude) are the Game Master.
@@ -38,7 +38,8 @@ RUNNING_GUIDELINES = [
     "belongs to exploration doesn't fire during combat.",
     "When the rules or the book are silent, make a ruling, say so, and record it with "
     "add_ruling: scope 'ruleset' for how the rules work, 'campaign' for this world or "
-    "adventure (e.g. a dungeon's danger level). Check existing rulings first; follow them.",
+    "adventure (e.g. a dungeon's danger level). Check existing rulings first "
+    "(get_rulings with a topic) and follow them.",
     "Before narrating anything not in the latest tool result, lookup it or read the source. "
     "New things are created only within the world's boundaries and recorded at once.",
     "Check yourself as you go. Imported data can be wrong or thin: when a label, a "

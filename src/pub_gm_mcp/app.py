@@ -8,13 +8,14 @@ DUE and ALLOWED NOW.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 
 from pydantic import ValidationError
 from pathlib import Path
 from typing import Any
 
-from .briefing import BriefingTokens, Section, compose
+from .briefing import BriefingTokens, Section, compose, newest
 from .campaign import SETTING_KEYS, Campaigns, CampaignState, now, retconned_ids
 from .guidelines import FIRST_RUN, GUIDELINES_VERSION, RUNNING_GUIDELINES
 from .library import Library, resolve_data_dir
@@ -23,6 +24,7 @@ from .reply import Refusal, Reply, render_refusal
 from .sources import Sources, compress_ranges, make_ref, origin_note, parse_pages, parse_ref
 from .ruleset import Rulesets
 from .skill import INSTALL_HELP, Skills
+from .tools_companions import CompanionTools
 from .tools_play import PlayTools
 from .tools_world import WorldTools
 from .view import WorldView
@@ -36,7 +38,9 @@ BASE_TOOLS = ["set_campaign_setting", "history", "refusal_log", "retcon", "log_e
               "roll_history", "list_tables", "roll_table", "begin_character",
               "set_character_field", "finalize_character", "import_character",
               "get_character", "update_character", "party_status", "resolve_alert",
-              "add_ruling", "add_bestiary_entry", "advance_time", "add_timer", "remove_timer"]
+              "add_ruling", "get_rulings", "add_bestiary_entry", "advance_time", "add_timer", "remove_timer",
+              "set_avatar", "set_companion", "companion_view", "request", "companion_decides",
+              "companion_intent", "adjust_loyalty"]
 SETUP_TOOLS = ["start_at", "lookup", "npc_gm_view"]
 WORLD_TOOLS = ["look", "read_location", "move", "search", "reveal_hidden", "set_link_state", "take_item",
                "drop_item", "area_gm_view", "npc_gm_view", "lookup", "observe_npc",
@@ -46,7 +50,22 @@ WORLD_TOOLS = ["look", "read_location", "move", "search", "reveal_hidden", "set_
                "advance_questline", "questline_gm_view", "create_thread", "update_thread", "record_canon",
                "propose_fact", "summarize_place", "correct_world", "promote_corrections"]
 PLAY_TOOLS = BASE_TOOLS + SETUP_TOOLS + WORLD_TOOLS
+# The briefing has no overall budget. What grows with the campaign is capped here; the
+# present (where things stand, the summary and last recap) is always shown whole.
 RECENT_EVENTS_IN_BRIEFING = 12
+CAP_THREADS = 8
+CAP_QUESTLINES = 8
+CAP_CANON = 5
+CAP_RULING_TITLES = 30
+RULINGS_IN_FULL_CHARS = 2400   # above this, the briefing lists rulings by title
+DICE_PROSE_CHARS = 300
+
+
+def ruling_title(text: str) -> str:
+    """A short handle for a ruling: its lead-in before the first colon, without asides."""
+    head = text.split(":", 1)[0] if ":" in text[:90] else text
+    head = re.sub(r"\s*\([^)]*\)", "", head).strip()
+    return head if len(head) <= 60 else head[:57].rstrip() + "…"
 
 
 def allowed_tools(state: CampaignState | None) -> list[str]:
@@ -59,7 +78,7 @@ def allowed_tools(state: CampaignState | None) -> list[str]:
     return BASE_TOOLS + WORLD_TOOLS
 
 
-class GameMaster(WorldTools, PlayTools):
+class GameMaster(WorldTools, PlayTools, CompanionTools):
     def __init__(self, data_dir: str | Path | None = None):
         self.library = Library(resolve_data_dir(data_dir))
         self.library.ensure()
@@ -127,9 +146,14 @@ class GameMaster(WorldTools, PlayTools):
             if s.boundaries:
                 world_lines.append("Campaign boundaries: " + "; ".join(s.boundaries))
             if state.current_place and state.current_place in view.places:
-                for p in view.chain(state.current_place):
-                    glance = p.at_a_glance[:160]
-                    where.append(f"{p.kind} {p.name} ({p.id}){': ' + glance if glance else ''}")
+                chain = view.chain(state.current_place)
+                here = chain[-1]
+                glance = here.at_a_glance[:200]
+                where.append(f"Here: {here.kind} {here.name} ({here.id})"
+                             + (f": {glance}" if glance else ""))
+                if len(chain) > 1:
+                    where.append("Within: " + " < ".join(f"{p.name} ({p.id})"
+                                                        for p in reversed(chain[:-1])))
                 present = [f"{view.display_name(e)} [{e.id}]"
                            + (f" ({view.status_of(e.id)})"
                               if view.status_of(e.id) != "present" else "")
@@ -144,6 +168,7 @@ class GameMaster(WorldTools, PlayTools):
                 where.append("The party isn't placed yet: call start_at." + start)
         party = self._party_line(state)
         where.append(party[0].upper() + party[1:])
+        where += self._companion_summary(state)
         for ch in state.characters.values():
             if ch.status == "active":
                 lists = [f"{k}: {', '.join(v)}" for k, v in ch.fields.items()
@@ -155,47 +180,91 @@ class GameMaster(WorldTools, PlayTools):
         where += self._time_lines(state)
         for item in self._all_due(state):
             where.append(f"DUE {item}")
+        older = 0
         if view:
-            for t in state.threads.values():
-                if t.status == "open":
-                    story.append(f"thread {t.id}: {t.title}"
-                                 + (f" — stakes: {t.stakes}" if t.stakes else ""))
+            threads, n = newest([f"thread {t.id}: {t.title}"
+                                 + (f" — stakes: {t.stakes}" if t.stakes else "")
+                                 for t in state.threads.values() if t.status == "open"],
+                                CAP_THREADS)
+            older += n
+            quests = []
             for qid, q in state.quests.items():
                 if q.known_to_party and qid in view.questlines:
                     ql = view.questlines[qid]
                     complete = ql.stages and len(q.done) >= len(ql.stages)
-                    story.append(f"questline {qid}: {ql.title} "
-                                 + ("(COMPLETE)" if complete else
-                                    f"({len(q.done)}/{len(ql.stages)} stages)"))
-            for fact in [f for f in state.canon if not f.fact.startswith("Ruling: ")][-5:]:
-                story.append(f"canon: {fact.fact}")
+                    quests.append(f"questline {qid}: {ql.title} "
+                                  + ("(COMPLETE)" if complete else
+                                     f"({len(q.done)}/{len(ql.stages)} stages)"))
+            quests, n = newest(quests, CAP_QUESTLINES)
+            older += n
+            canon, n = newest([f"canon: {f.fact}" for f in state.canon
+                               if not f.fact.startswith("Ruling: ")], CAP_CANON)
+            older += n
+            story += threads + quests + canon
         if state.chapter_recaps:
             story.insert(0, f"Last chapter: {state.chapter_recaps[-1]}")
         if state.campaign_summary:
             story.insert(0, f"Campaign so far: {state.campaign_summary}")
         story += [e.one_line() for e in reversed(recent)]
-        ruleset_lines = self._ruleset_lines(state)  # rulings are never trimmed
+        older += max(0, len([e for e in events if e.id not in undone and e.type != "rolled"])
+                     - RECENT_EVENTS_IN_BRIEFING)
         sections = [
-            Section("How to run the game", list(RUNNING_GUIDELINES), keep=len(RUNNING_GUIDELINES)),
-            Section("Settings", [f"{k}: {getattr(s, k)}" for k in SETTING_KEYS],
-                    keep=len(SETTING_KEYS)),
-            Section("Ruleset and rulings", ruleset_lines, keep=len(ruleset_lines)),
+            Section("How to run the game", list(RUNNING_GUIDELINES)),
+            Section("Settings", [f"{k}: {getattr(s, k)}" for k in SETTING_KEYS]),
+            Section("Ruleset and rulings", self._ruleset_lines(state)),
             Section("World", world_lines or [
                 "No world set yet. Nothing about places or people may be narrated until one "
-                "is imported and set with set_campaign_setting(key='world_id')."], keep=2),
-            Section("Where things stand", where, keep=min(len(where), 4)),
-            Section("Story so far", story or ["Nothing has happened yet."], keep=1),
+                "is imported and set with set_campaign_setting(key='world_id')."]),
+            Section("Where things stand", where),
+            Section("Story so far", story or ["Nothing has happened yet."], trimmed=older),
             Section("What to do next", [
                 f"Allowed now: {', '.join(allowed_tools(state))}.",
                 "Greet the player, say where things stand, and ask what they do.",
-            ], keep=2),
+            ]),
         ]
         return compose(header, sections)
 
     def _ruleset_lines(self, state: CampaignState) -> list[str]:
-        campaign_rulings = [f"Campaign ruling: {f.fact[len('Ruling: '):]}"
-                            for f in state.canon if f.fact.startswith("Ruling: ")]
-        return self._ruleset_core(state) + campaign_rulings
+        house, campaign = self._rulings(state)
+        lines = self._ruleset_core(state)
+        if len("".join(house + campaign)) <= RULINGS_IN_FULL_CHARS:
+            return (lines + [f"House ruling: {r}" for r in house]
+                    + [f"Campaign ruling: {r}" for r in campaign])
+        lines.append("Rulings are listed by title; read the full text with get_rulings(topic) "
+                     "whenever a situation one of them covers comes up.")
+        for kind, items in (("House", house), ("Campaign", campaign)):
+            if items:
+                shown, n = newest([ruling_title(r) for r in items], CAP_RULING_TITLES)
+                lines.append(f"{kind} rulings ({len(items)}): " + "; ".join(shown)
+                             + (f"; and {n} older" if n else ""))
+        return lines
+
+    def _rulings(self, state: CampaignState) -> tuple[list[str], list[str]]:
+        """(house rulings of the ruleset, rulings made in this campaign), full text."""
+        house: list[str] = []
+        if state.settings.ruleset_id:
+            try:
+                house = list(self.rulesets.load(state.settings.ruleset_id).house_rulings)
+            except Refusal:
+                pass
+        campaign = [f.fact[len("Ruling: "):] for f in state.canon
+                    if f.fact.startswith("Ruling: ")]
+        return house, campaign
+
+    def get_rulings(self, campaign_id: str, briefing_id: str, topic: str | None = None) -> str:
+        def body(state: CampaignState) -> Reply:
+            house, campaign = self._rulings(state)
+            items = [("House ruling", r) for r in house] + \
+                [("Campaign ruling", r) for r in campaign]
+            words = [w for w in re.findall(r"[a-z0-9]+", (topic or "").lower()) if len(w) > 2]
+            if words:
+                items = [(k, r) for k, r in items if any(w in r.lower() for w in words)]
+            if not items:
+                return Reply(gm_only=[f"No rulings{' about ' + topic if topic else ''}."
+                                      " If the rules leave it open, rule and record it with "
+                                      "add_ruling."])
+            return Reply(gm_only=[f"{k}: {r}" for k, r in items])
+        return self._play(campaign_id, briefing_id, body)
 
     def _ruleset_core(self, state: CampaignState) -> list[str]:
         s = state.settings
@@ -220,12 +289,12 @@ class GameMaster(WorldTools, PlayTools):
         if pending:
             lines.append("Notes not yet in the skill: " + ", ".join(pending))
         if r.dice:
-            lines.append(f"Dice: {r.dice}")
+            dice = r.dice if len(r.dice) <= DICE_PROSE_CHARS else \
+                r.dice[:DICE_PROSE_CHARS].rsplit(" ", 1)[0] + " … (the rest is in the primer)"
+            lines.append(f"Dice: {dice}")
         if r.check_templates:
             lines.append("Check templates: " + ", ".join(
                 f"{t.id} ({t.expression})" for t in r.check_templates))
-        for ruling in r.house_rulings[-20:]:
-            lines.append(f"House ruling: {ruling}")
         return lines
 
     # -- campaigns -----------------------------------------------------------
@@ -614,7 +683,7 @@ class GameMaster(WorldTools, PlayTools):
         return self._play(campaign_id, briefing_id, body)
 
     def _all_due(self, state: CampaignState) -> list[str]:
-        return self._play_due(state) + self._world_due(state)
+        return self._play_due(state) + self._world_due(state) + self._companion_due(state)
 
     def _has_briefing(self, campaign_id: str, briefing_id: str) -> bool:
         try:

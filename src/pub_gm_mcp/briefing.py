@@ -1,4 +1,4 @@
-"""Briefing tokens and the budgeted briefing that orients a fresh conversation."""
+"""Briefing tokens and the briefing that orients a fresh conversation."""
 
 from __future__ import annotations
 
@@ -10,9 +10,6 @@ from pathlib import Path
 from .library import read_json, write_json_atomic
 
 from .reply import Refusal
-
-DEFAULT_BUDGET_TOKENS = 4000
-
 
 class BriefingTokens:
     """One live briefing per campaign. A new open_table makes older ones stale.
@@ -58,12 +55,12 @@ class BriefingTokens:
 class Section:
     title: str
     lines: list[str] = field(default_factory=list)
-    keep: int = 1  # lines that are never trimmed
-    trimmed: int = 0
+    trimmed: int = 0  # older items left out by a cap
 
 
-def estimate_tokens(text: str) -> int:
-    return len(text) // 4 + 1
+def newest(items: list[str], cap: int) -> tuple[list[str], int]:
+    """The last `cap` items, and how many older ones were left out."""
+    return (items[-cap:] if cap else []), max(0, len(items) - cap)
 
 
 def render_sections(sections: list[Section]) -> str:
@@ -72,19 +69,14 @@ def render_sections(sections: list[Section]) -> str:
         out.append(f"## {section.title}")
         out.extend(f"- {line}" for line in section.lines)
         if section.trimmed:
-            out.append(f"- ({section.trimmed} more not shown; use history or the lookup tools)")
+            out.append(f"- ({section.trimmed} older not shown; use history or the lookup "
+                       "tools)")
         out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
-def compose(header: str, sections: list[Section],
-            budget_tokens: int = DEFAULT_BUDGET_TOKENS) -> str:
-    """Render the briefing, trimming lines from the ends of the longest sections first."""
-    while estimate_tokens(header + render_sections(sections)) > budget_tokens:
-        candidates = [s for s in sections if len(s.lines) > s.keep]
-        if not candidates:
-            break
-        longest = max(candidates, key=lambda s: len(s.lines) - s.keep)
-        longest.lines.pop()
-        longest.trimmed += 1
+def compose(header: str, sections: list[Section]) -> str:
+    """Render the briefing. There is no overall budget: the present is always shown whole,
+    and only what grows with the campaign (events, canon, threads, rulings) is capped where
+    it is gathered."""
     return header + "\n\n" + render_sections(sections)
