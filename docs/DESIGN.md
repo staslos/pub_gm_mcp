@@ -131,10 +131,11 @@ Three failures keep coming up when Claude runs a game:
    voice, narration.
 6. **Enforce integrity, advise procedure.** The server refuses anything that
    would make the record wrong: unknown ids, numbers from chance without a roll,
-   spending what isn't there, companion actions without a decision, skipping
-   memory. Game procedure (when to check for wandering monsters, when morale
-   breaks, how a chase works) differs between systems and styles; the server
-   reminds, the rules decide, Claude applies them.
+   spending what isn't there, skipping memory. It never refuses a game action
+   for procedure's sake. Game logic (when to check for wandering monsters, when
+   morale breaks, what a companion agrees to, how a chase works) differs between
+   systems and styles and belongs to Claude: the server's job is to put the
+   right facts, rules refs and reminders in front of it at the right moment.
 7. **Fixed where published, open within boundaries everywhere else.** Published
    content (world books and adventures) is not rewritten in play, only changed
    by what the party does. Everything else may be created, but only within the
@@ -143,8 +144,8 @@ Three failures keep coming up when Claude runs a game:
    always refused.
 8. **Event-sourced campaigns.** Every change is an event. State is derived from
    events. History, audit and undo come for free.
-9. **Proof tokens.** Randomness and decisions return ids (`roll_id`,
-   `decision_id`); changes that come from chance must cite them. Orientation
+9. **Proof tokens.** Randomness returns ids (`roll_id`); changes that come
+   from chance must cite them. Orientation
    returns a `briefing_id` that play tools require.
 10. **Self-describing replies.** Every reply says what changed, what is due and
     what is allowed now, so Claude never has to remember the procedure.
@@ -576,8 +577,9 @@ default set: `exploration`, `encounter`, `conflict`, `rest`, `travel`,
   `GM-ONLY` when it starts, with refs, so Claude runs it from the rules, not
   memory).
 - If the procedure has turns, `turn_order` and `next_turn` keep the order.
-- A procedure may declare tools it **blocks** (an OSR combat round blocks free
-  `move`; leaving goes through the rules for fleeing). Most block nothing.
+- Procedures block nothing. When a tool is used where the procedure's rules
+  apply (a `move` during an OSR combat round), the reply carries the relevant
+  rule and ref ("leaving combat: fleeing rules, p. N") and Claude applies it.
 
 ### 5.3 Clock and timers
 
@@ -596,12 +598,15 @@ wandering encounter rolled, a character at a declared threshold (0 HP, max
 stress), an event triggered, a clock filled, a place summary owed, a chapter
 close suggested.
 
-- **Blocking** obligations protect the record: a summary owed for the place the
-  party is leaving blocks `move`; an unresolved companion decision blocks that
-  companion's action.
-- **Advisory** obligations are procedure: "morale check may be due (ref)",
-  "light source low", "the cult's clock is one tick from full". Claude applies
-  the rules.
+- **Blocking** obligations protect the record only: a summary owed for the
+  place the party is leaving blocks `move`.
+- **Advisory** obligations are everything about the game: "morale check may be
+  due (ref)", "light source low", "the cult's clock is one tick from full", "a
+  companion was asked to take a risk". Claude decides what, if anything, the
+  rules call for.
+- **On time** is the point: an item is raised by the call that makes it due
+  (the time advance, the hit, the move, the request), not left for Claude to
+  notice later.
 
 ### 5.5 Campaign settings
 
@@ -632,7 +637,7 @@ ALLOWED NOW:     tools valid right now
 ```
 
 Refusals use the same layout, with the reason and the fix, e.g.
-`Companion action needs a decision_id — call request() or companion_intent().`
+`A change to hp from chance needs a roll_id — roll it first, or give the basis (page ref).`
 
 ### 6.2 Server instructions
 
@@ -1058,13 +1063,18 @@ conversation.
 | `avatar` | one character | GM-run, decide for themselves |
 | `avatar_loose` | one character, may take over others | GM-run (today's behaviour) |
 
+The server keeps the companions' books and puts them in front of the GM when
+they matter. Everything a companion decides, and every loyalty or morale call,
+is the GM's, made from the profile, the rules and the dice (principle 5).
+
 ### 11.1 Companion profile
 
 Character sheet plus **seeds**: personality, drives, fears, values, lines they
 won't cross, a tie to the avatar and to another companion, and roots in the
-world. Plus **loyalty** (the ruleset's loyalty or morale rules if it has them,
-otherwise a generic 2d6 score) and **what they have seen** (a companion knows
-only what it witnessed or was told).
+world. Plus **loyalty** in the ruleset's own terms (a morale score, a loyalty
+rating, a reaction) with the rule's ref; a ruleset with no such rule gets no
+score, and the GM judges from the seeds and the record. And **what they have
+seen** (a companion knows only what it witnessed or was told).
 
 `companion_depth`:
 
@@ -1076,14 +1086,14 @@ only what it witnessed or was told).
 
 ### 11.2 Asking
 
-`request(companion, what, risk)` is the only way the avatar gets a companion to
-act.
-
-- Fits their seeds and is safe → automatic.
-- Otherwise a server-rolled loyalty check, modified by danger, conflict with
-  their values, recent treatment, pay or share, recent deaths.
-- Outcome by margin: comply · comply reluctantly · bargain · refuse · (extreme)
-  desert or betray.
+`request(companion, what, risk)` records that the avatar asked and returns, in
+`GM-ONLY`, what the GM needs to answer: the companion's seeds and loyalty, the
+recent record (danger faced, shares and pay, warnings ignored, friends lost,
+how the avatar has treated them) and the ref of the ruleset's loyalty or morale
+rule. The GM decides whether the answer is obvious or needs a check, rolls any
+check through the server, and plays the answer (comply, bargain, refuse, walk
+away); `record_canon` or the action that follows records it with its
+`roll_id` if one was made.
 
 ### 11.3 Acting on their own
 
@@ -1098,23 +1108,33 @@ what they notice.
 
 ### 11.4 Loyalty over time
 
-The ruleset's morale and loyalty rules apply where it has them.
-`adjust_loyalty(companion, delta, reason)` records changes: saving their life
-or a fair share raises it; abandoning, cheating or ignoring their warnings
-lowers it.
+`adjust_loyalty(companion, change, reason, roll_id?)` records changes in the
+ruleset's terms (or as a note when it has no score): saving their life or a
+fair share raises it; abandoning, cheating or ignoring their warnings lowers
+it. The GM decides the change from the rules; the server keeps the history.
 
-### 11.5 Enforcement
+### 11.5 Reminders, not gates
 
-In `avatar` mode, any action tool whose actor is a companion requires a
-`decision_id` from `request` or `companion_intent`. The player cannot dictate
-companions, and Claude cannot make them conveniently helpful.
+The server never refuses a companion's action for game reasons. It makes sure
+the GM has what it needs at the moment it matters:
+
+- the briefing and `party_status` show each companion's loyalty and mood;
+- `DUE` raises advisory items when the record suggests a call is due: a
+  companion asked to take a risk, badly hurt, a friend killed, a share withheld,
+  a threshold the ruleset names ("morale check may be due, ref");
+- in `avatar` mode, a companion action with no `request` or `companion_intent`
+  behind it is recorded as the GM's own call and flagged in `GM-ONLY`, so
+  convenient helpfulness shows in the history.
+
+The GM guide says how to play them: the player does not dictate companions, and
+the GM does not make them conveniently helpful.
 
 ### 11.6 Setup and death
 
 The player creates or imports the avatar; the GM makes companions by the rules,
-each with seeds and a tie to the avatar. Hirelings use the same loyalty system.
-If the avatar dies, the player chooses a surviving companion as the new avatar;
-its loyalty and memories carry over.
+each with seeds and a tie to the avatar. Hirelings use the same profile and
+record. If the avatar dies, the player chooses a surviving companion as the new
+avatar; its loyalty and memories carry over.
 
 ---
 
@@ -1386,9 +1406,10 @@ and timers in full, companions and avatar mode.
    tables, check templates, procedures as prose with timers. No rule engine, no
    formula language; generic dice maths plus Claude's reading of the rules,
    cited.
-2. **Strictness?** Hard refusals protect the record (ids, roll and decision ids,
-   briefing, declared bounds, summaries owed). Game procedure is advisory, with
-   rule refs. A procedure can opt into blocking specific tools.
+2. **Strictness?** Hard refusals protect the record (ids, roll ids, briefing,
+   declared bounds, summaries owed). All game logic, procedures and companion
+   choices included, is Claude's; the server reminds, on time, with rule refs,
+   and never blocks a game action.
 3. **Briefing size?** Fixed budget (~4k tokens), fixed section order, cut from
    the end of each section; everything cut stays reachable. The campaign
    summary is rewritten at chapter close so it doesn't grow without bound.
