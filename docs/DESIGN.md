@@ -654,8 +654,7 @@ One call fully orients a fresh Claude.
 - **No campaign id**: lists worlds, rulesets, adventures, characters and
   campaigns, and offers to import, start or resume. On an empty library it runs
   the first-run explanation from §4.0 and offers the ways to start (§17).
-- **With a campaign id**: returns a briefing within a fixed budget (about 4k
-  tokens), in this order:
+- **With a campaign id**: returns a briefing in this order:
   1. **How to run the game**: the running rules for this steering, authorship
      and control mode, and how to read the reply layout. Short, served from the
      server, versioned.
@@ -665,19 +664,27 @@ One call fully orients a fresh Claude.
      itself (including "not this system") is included from the server's copy.
   4. **World**: the world primer (short form), "not in this world" and the
      campaign's boundaries; which world skill to load, if any.
-  5. **Where things stand**: the place chain (world → region → settlement →
-     POI, a line or two each) and the current procedure; `party_status`;
-     entities present; what is due; known surroundings.
+  5. **Where things stand**, never trimmed: the current place, its chain on one
+     line (POI < settlement < region), who is present, `party_status`, the
+     avatar and companions, conditions and gear, the clock and timers, what is
+     due.
   6. **Story so far**: last chapter recap, campaign summary, open threads,
      active clocks, recent creations; for each active adventure, its primer
      (GM-only overview) and where it stands (current scene or beat, clues found).
   7. **What to do next**: allowed tools and a suggested "where we left off".
 
-  When the budget is tight, items are cut from the end of each section first:
-  distant NPCs, older threads, the long form of primers. Nothing is lost: it is
-  all reachable through `history`, `read_note`, `read_source`. With skills
-  installed, their primers are no longer in the budget, which leaves more room
-  for the state of the game.
+  Rulings (house and campaign) are always listed; once their text grows long,
+  by title only, with the full text from `get_rulings(topic)`. Long dice prose
+  is cut to its opening with a pointer to the primer.
+
+  There is no overall token budget. The present (where things stand, the
+  campaign summary and the last recap) is always shown whole; only what grows
+  with the campaign is capped where it is gathered: the 12 most recent events,
+  the 5 newest canon facts, 8 open threads, 8 known questlines, 30 ruling
+  titles, and the world primer's opening. What a cap leaves out is counted in
+  the briefing and reachable through `history`, `lookup`, `get_rulings`,
+  `read_note` and `read_source`. (A single global budget was tried first: as
+  rulings piled up, it cut the party's own situation.)
 
 ### 6.4 Briefing token
 
@@ -1086,14 +1093,18 @@ seen** (a companion knows only what it witnessed or was told).
 
 ### 11.2 Asking
 
+`set_avatar(character)` chooses who the player plays; `set_companion` keeps a
+companion's profile, loyalty, mood, goal and what they know; `companion_view`
+shows all of it with the full history.
+
 `request(companion, what, risk)` records that the avatar asked and returns, in
 `GM-ONLY`, what the GM needs to answer: the companion's seeds and loyalty, the
 recent record (danger faced, shares and pay, warnings ignored, friends lost,
 how the avatar has treated them) and the ref of the ruleset's loyalty or morale
 rule. The GM decides whether the answer is obvious or needs a check, rolls any
 check through the server, and plays the answer (comply, bargain, refuse, walk
-away); `record_canon` or the action that follows records it with its
-`roll_id` if one was made.
+away), and records it with `companion_decides(companion, decision, reason,
+roll_id?)`.
 
 ### 11.3 Acting on their own
 
@@ -1115,16 +1126,20 @@ it. The GM decides the change from the rules; the server keeps the history.
 
 ### 11.5 Reminders, not gates
 
-The server never refuses a companion's action for game reasons. It makes sure
-the GM has what it needs at the moment it matters:
+The server never refuses a companion's action for game reasons, and it doesn't
+try to detect situations (a risk taken, a share withheld): judging those is the
+GM's. It puts what it knows in front of the GM where the GM is already looking:
 
-- the briefing and `party_status` show each companion's loyalty and mood;
-- `DUE` raises advisory items when the record suggests a call is due: a
-  companion asked to take a risk, badly hurt, a friend killed, a share withheld,
-  a threshold the ruleset names ("morale check may be due, ref");
-- in `avatar` mode, a companion action with no `request` or `companion_intent`
-  behind it is recorded as the GM's own call and flagged in `GM-ONLY`, so
-  convenient helpfulness shows in the history.
+- the briefing and `party_status` show the avatar and, for each companion,
+  loyalty, mood and their last recorded ask or decision;
+- `request` returns the profile, the record and the ruleset's loyalty rule at
+  the moment the GM has to answer;
+- when a party member dies, the reply lists the companions with their loyalty;
+- `DUE` carries only what the state itself shows: no avatar chosen, the avatar
+  dead (the player picks a new one), a companion with no profile yet.
+
+Every decision is recorded with `companion_decides` (with its reason and any
+`roll_id`), so the history shows how companions were played.
 
 The GM guide says how to play them: the player does not dictate companions, and
 the GM does not make them conveniently helpful.
@@ -1257,14 +1272,14 @@ Tool names are indicative; the point is the grouping and granularity.
 | People | `observe_npc`*, `introduce_npc`*, `talk`*, `ask`*, `reveal_knowledge`*, `set_attitude`*, `set_intent`*, `set_entity_status`*, `move_entity`*, `npc_remembers`*, `update_entity`* [roll_id] |
 | Procedures | `start_procedure`*, `turn_order`*, `next_turn`*, `npc_turn`* (intent, tactics, options), `end_procedure`* |
 | Characters | `begin_character`, `finalize_character`, `import_character`, `get_character`, `update_character`* [roll_id], `party_status`* |
-| Companions | `request`*, `companion_intent`*, `adjust_loyalty`* |
+| Companions | `set_avatar`*, `set_companion`*, `companion_view`*, `request`*, `companion_decides`*, `companion_intent`*, `adjust_loyalty`* |
 | Dice | `roll`*, `resolve_check`*, `roll_table`*, `oracle`*, `record_player_roll`*, `reroll`* [roll_id], `roll_history`* |
 | Time | `advance_time`*, `add_timer`*, `tick_clock`* |
 | Rulings | `add_ruling`*, `gm_override`* |
 
 ### 16.1 Built so far
 
-The server currently registers 85 tools:
+The server currently registers 93 tools:
 
 | Group | Tools |
 |---|---|
@@ -1280,9 +1295,10 @@ The server currently registers 85 tools:
 | Dice | `roll`, `resolve_check`, `contest`, `oracle`, `list_tables`, `roll_table`, `record_player_roll`, `reroll`, `roll_history` |
 | Characters | `begin_character`, `set_character_field`, `finalize_character`, `import_character`, `get_character`, `update_character`, `party_status`, `resolve_alert` |
 | Time | `advance_time`, `add_timer`, `remove_timer` |
-| Rules | `add_ruling`, `add_bestiary_entry` |
+| Rules | `add_ruling`, `get_rulings`, `add_bestiary_entry` |
+| Avatar mode and companions | `set_avatar`, `set_companion`, `companion_view`, `request`, `companion_decides`, `companion_intent`, `adjust_loyalty` |
 
-Not built yet from the plan above: adventure placement and scenes (`place_adventure`, `build_adventure`, `scene_status`…), procedures and turn order, maps as images and routes (`view_map`, `route`, `travel`, `player_map`), companions and avatar mode, `generate_on_contact`, `promote_to_world`.
+Not built yet from the plan above: adventure placement and scenes (`place_adventure`, `build_adventure`, `scene_status`…), procedures and turn order, maps as images and routes (`view_map`, `route`, `travel`, `player_map`), `generate_on_contact`, `promote_to_world`.
 
 ---
 
@@ -1325,7 +1341,7 @@ crowds out play.
 ## 18. Testing
 
 - **Unit tests**: models, dice maths, every precondition and refusal, event
-  fold and `retcon`, briefing composition and budget, source reading, map
+  fold and `retcon`, briefing composition and caps, source reading, map
   consistency checks, routing and fog of war, placement and consequences.
 - **Variety tests**: rulesets of different kinds, and adventures across the structure
   spectrum (a situation, a keyed site, a narrative scenario), to keep the model
@@ -1410,9 +1426,11 @@ and timers in full, companions and avatar mode.
    declared bounds, summaries owed). All game logic, procedures and companion
    choices included, is Claude's; the server reminds, on time, with rule refs,
    and never blocks a game action.
-3. **Briefing size?** Fixed budget (~4k tokens), fixed section order, cut from
-   the end of each section; everything cut stays reachable. The campaign
-   summary is rewritten at chapter close so it doesn't grow without bound.
+3. **Briefing size?** No overall budget: fixed section order, the present shown
+   whole, and a cap on each list that grows with the campaign (events, canon,
+   threads, questlines, ruling titles); what a cap leaves out stays reachable.
+   The campaign summary is rewritten at chapter close so it doesn't grow
+   without bound.
 4. **Large PDFs?** The server reads files from disk by page, so nothing has to
    fit in one conversation. Import is progressive (survey, skeleton and primer,
    deeper on demand) and its status is kept in the source manifest, so an
